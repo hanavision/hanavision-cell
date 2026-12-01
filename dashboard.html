@@ -62,14 +62,9 @@
         <!-- Filter & Controls -->
         <div class="p-5 bg-blue-50 border-b flex flex-col sm:flex-row gap-3 justify-between items-center">
             <div class="w-full sm:w-auto flex-1">
-                <label for="filterDistrict" class="block text-xs font-semibold text-blue-900 mb-1">교구별 필터링</label>
+                <label for="filterDistrict" class="block text-xs font-semibold text-blue-900 mb-1">교구 / 부서별 필터링</label>
                 <select id="filterDistrict" class="w-full p-2.5 bg-white border border-blue-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none shadow-sm">
-                    <option value="전체">전체 교구 모아보기</option>
-                    <option value="1교구">1교구</option>
-                    <option value="2교구">2교구</option>
-                    <option value="3교구">3교구</option>
-                    <option value="4교구">4교구</option>
-                    <option value="남성교구">남성교구</option>
+                    <option value="전체">전체 교구 · 부서 모아보기</option>
                 </select>
             </div>
             <div class="w-full sm:w-auto flex items-end">
@@ -164,6 +159,40 @@
             renderReports(allReports);
         });
 
+        function populateDistrictFilter(reports, orgData) {
+            const select = document.getElementById('filterDistrict');
+            const prevValue = select.value;
+            const districtSet = new Set();
+
+            if (orgData && typeof orgData === 'object') {
+                Object.keys(orgData).forEach(groupStr => {
+                    const first = groupStr.trim().split(/\s+/)[0];
+                    if (first) districtSet.add(first);
+                });
+            }
+
+            reports.forEach(r => {
+                if (r.group) {
+                    const first = r.group.trim().split(/\s+/)[0];
+                    if (first) districtSet.add(first);
+                }
+            });
+
+            const sorted = Array.from(districtSet).sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+
+            select.innerHTML = '<option value="전체">전체 교구 · 부서 모아보기</option>';
+            sorted.forEach(name => {
+                const option = document.createElement('option');
+                option.value = name;
+                option.textContent = name;
+                select.appendChild(option);
+            });
+
+            if (prevValue && (prevValue === '전체' || districtSet.has(prevValue))) {
+                select.value = prevValue;
+            }
+        }
+
         async function loadReports() {
             const loadingStatus = document.getElementById('loadingStatus');
             const summaryCards = document.getElementById('summaryCards');
@@ -176,10 +205,25 @@
             emptyState.classList.add('hidden');
 
             try {
-                const response = await fetch(APPS_SCRIPT_URL + "?action=getReports");
-                if (!response.ok) throw new Error('Network error');
+                const [reportsRes, orgRes] = await Promise.allSettled([
+                    fetch(APPS_SCRIPT_URL + "?action=getReports"),
+                    fetch(APPS_SCRIPT_URL)
+                ]);
+
+                if (reportsRes.status !== 'fulfilled' || !reportsRes.value.ok) {
+                    throw new Error('Network error');
+                }
                 
-                allReports = await response.json();
+                allReports = await reportsRes.value.json();
+
+                let orgData = null;
+                if (orgRes.status === 'fulfilled' && orgRes.value.ok) {
+                    try {
+                        orgData = await orgRes.value.json();
+                    } catch (e) { /* 조직도 파싱 실패 시 보고서 데이터만으로 필터 구성 */ }
+                }
+
+                populateDistrictFilter(allReports, orgData);
 
                 loadingStatus.classList.add('hidden');
                 summaryCards.classList.remove('hidden');
@@ -202,7 +246,11 @@
 
             let filtered = reports;
             if (filterDistrict !== '전체') {
-                filtered = reports.filter(r => r.group && r.group.includes(filterDistrict));
+                filtered = reports.filter(r => {
+                    if (!r.group) return false;
+                    const first = r.group.trim().split(/\s+/)[0];
+                    return first === filterDistrict || r.group.includes(filterDistrict);
+                });
             }
 
             document.getElementById('totalReportCount').textContent = filtered.length + '개';
